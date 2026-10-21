@@ -954,6 +954,8 @@ fun SettingsScreen(
                 )
             }
         }
+        val achievements by vm.achievements.collectAsStateWithLifecycle()
+        AchievementsCard(achievements)
         val weeklyPlanDays by vm.weeklyPlanDays.collectAsStateWithLifecycle()
         WeeklyPlanCard(weeklyPlanDays)
         // Personal bests: all-time records from the same merged daily metrics as the streak above.

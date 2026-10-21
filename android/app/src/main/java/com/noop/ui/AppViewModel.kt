@@ -237,6 +237,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 com.noop.analytics.StreakCalculator.Streaks(0, 0),
             )
 
+    /** Milestones over the same merged daily metrics (local equivalent of the WHOOP app's server-side
+     *  achievements). Pure math in [com.noop.analytics.Achievements] (Swift/Kotlin twin); display-only. */
+    val achievements: StateFlow<List<com.noop.analytics.Achievements.Achievement>> =
+        repository.daysMergedFlow(noopApp.activeDeviceId)
+            .map { days ->
+                val nowSec = System.currentTimeMillis() / 1000L
+                val tz = java.util.TimeZone.getDefault().getOffset(nowSec * 1000L) / 1000L
+                com.noop.analytics.Achievements.evaluate(
+                    days.map {
+                        com.noop.analytics.Achievements.Day(
+                            day = it.day, recovery = it.recovery, strain = it.strain,
+                            sleepMin = it.totalSleepMin, steps = it.steps?.toDouble(),
+                        )
+                    },
+                    today = com.noop.analytics.AnalyticsEngine.dayString(nowSec, tz),
+                )
+            }
+            .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000L), emptyList())
+
     /** The weekly-plan inputs; the goals live in [WeeklyPlanPrefs] and are applied by the card. */
     val weeklyPlanDays: StateFlow<List<com.noop.analytics.WeeklyPlan.Day>> =
         repository.daysMergedFlow(noopApp.activeDeviceId)

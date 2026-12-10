@@ -26,10 +26,10 @@ on:
         required: false
         default: ""
       ios_runner:
-        description: "Runner for the iOS build. macos-26 is often unavailable on free accounts; macos-15 uses its newest installed Xcode (26+ required)."
+        description: "Runner for the iOS build (Xcode 26+ required). The arm64 macOS pools are often capacity-constrained; the Intel pools are an alternative."
         type: choice
-        options: [macos-15, macos-26]
-        default: macos-15
+        options: [macos-26-intel, macos-15-intel, macos-15, macos-26]
+        default: macos-26-intel
       build_macos:
         description: "Also build the macOS app (uses a second Mac runner)"
         type: boolean

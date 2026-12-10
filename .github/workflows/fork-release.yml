@@ -25,6 +25,11 @@ on:
         description: "Explicit version override, e.g. 8.3.0 (blank = apply the bump above)"
         required: false
         default: ""
+      ios_runner:
+        description: "Runner for the iOS build. macos-26 is often unavailable on free accounts; macos-15 uses its newest installed Xcode (26+ required)."
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
 
 # Workflow-level default is read-only; each job below that actually pushes a commit or
 # publishes/uploads a release grants itself `contents: write` explicitly (issue #657 — every job
@@ -204,6 +209,16 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.bump.outputs.sha }}
+      - name: Select Xcode 26 or newer
+        # Fork: on a macos-15 runner the default Xcode can predate the iOS 26 SDK this target needs, so pick
+        # the newest installed Xcode and refuse clearly if none is 26+.
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sed -E 's/.*Xcode_([0-9.]+).*\.app/\1 &/' | sort -V | tail -1 | cut -d' ' -f2-)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
+          xcodebuild -version
+          MAJOR=$(xcodebuild -version | awk 'NR==1{split($2,v,"."); print v[1]}')
+          [ "$MAJOR" -ge 26 ] || { echo "::error::Xcode $MAJOR on this runner; the iOS target needs Xcode 26+. Re-run with ios_runner=macos-26."; exit 1; }
       - name: Install XcodeGen
         # Known unpinned-tooling gap (issue #657): Homebrew core doesn't keep old formula versions
         # around, so `brew install xcodegen@<version>` / a version-pin syntax isn't available here —
@@ -263,7 +278,7 @@ jobs:
   ios:
     needs: bump
     # iOS 26 Liquid Glass (glassEffect) needs the iOS 26 SDK → Xcode 26 → macos-26.
-    runs-on: macos-26
+    runs-on: ${{ github.event.inputs.ios_runner || 'macos-26' }}
     timeout-minutes: 40
     # Uploads the built .ipa to the release created by the `bump` job.
     permissions:

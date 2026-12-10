@@ -250,7 +250,7 @@ public struct DeviceRegistryStore: Sendable {
         }
     }
 
-    /// Reclaim history a WHOOP strap wrote under its own ARCHIVED registry row.
+    /// Reclaim history a WHOOP strap wrote under another registry row for the SAME peripheral.
     ///
     /// Removing a strap archives its row but keeps the row's `peripheralId`; adding the same strap back
     /// creates a second, active row for the same peripheral. Until `SourceIdentity.resolve` learned to
@@ -261,10 +261,10 @@ public struct DeviceRegistryStore: Sendable {
     /// This moves every row of each archived WHOOP twin (both id shapes, `<id>` and `<id>-noop`) onto the
     /// active WHOOP, the same `UPDATE OR IGNORE` merge `adoptSerialIdentity` uses (the active row wins a
     /// primary-key clash; the clashing duplicate is dropped). The twin's `peripheralId` is then cleared so
-    /// it can never match a connection again. The archived row itself is kept (now empty), so the Devices
-    /// screen still shows it until the user removes it.
+    /// it can never match a connection again. The row itself is kept (now empty), so the Devices screen
+    /// still shows it until the user removes it.
     ///
-    /// Scoped narrowly: only rows that are archived, are WHOOPs, and carry the active WHOOP's exact
+    /// Scoped narrowly: only rows that are not active, are WHOOPs, and carry the active WHOOP's exact
     /// peripheral (case-insensitive) qualify. One transaction; idempotent (a second call finds no twin).
     /// Returns the ids that were reclaimed.
     @discardableResult
@@ -276,7 +276,9 @@ public struct DeviceRegistryStore: Sendable {
                   let pid = active.peripheralId,
                   !pid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return [] }
-            let twins = try Row.fetchAll(db, sql: "SELECT * FROM pairedDevice WHERE id != ? AND status = 'archived'",
+            // Any NON-active row on the same peripheral is the same physical strap: an archived one (removed
+            // then re-added) or a paired one (the user re-activated the old row to get their nights back).
+            let twins = try Row.fetchAll(db, sql: "SELECT * FROM pairedDevice WHERE id != ? AND status != 'active'",
                                          arguments: [activeId]).map(Self.decode)
                 .filter { twin in
                     guard SourceIdentity.isWhoop(twin), let tp = twin.peripheralId else { return false }

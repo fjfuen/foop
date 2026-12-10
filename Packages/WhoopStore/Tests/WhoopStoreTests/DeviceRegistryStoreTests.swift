@@ -351,14 +351,14 @@ final class DeviceRegistryStoreTests: XCTestCase {
         XCTAssertEqual(try store.reclaimArchivedTwinHistory(activeId: "whoop-4C0"), [], "idempotent")
     }
 
-    /// A different strap's archived history, a live paired strap on the same peripheral, and a non-WHOOP
-    /// archived row are all left alone.
-    func testReclaimTouchesOnlyArchivedWhoopTwinsOfTheSamePeripheral() throws {
+    /// A different strap's history and a non-WHOOP row on the same peripheral are left alone; a paired
+    /// (non-active) WHOOP row on the same peripheral is the same strap and is reclaimed.
+    func testReclaimTouchesOnlyWhoopTwinsOfTheSamePeripheral() throws {
         let dbq = try makeDB(); let store = DeviceRegistryStore(dbQueue: dbq)
         try addWhoop(store, "whoop-A", peripheralId: "PID-A", status: .paired)
         try store.setActive("whoop-A")
         try addWhoop(store, "whoop-B", peripheralId: "PID-B", status: .archived)
-        try addWhoop(store, "whoop-C", peripheralId: "PID-A", status: .paired)
+        try addWhoop(store, "whoop-C", peripheralId: "pid-a", status: .paired)
         try addOura(store, "oura-X", peripheralId: "PID-A", status: .archived, addedAt: 100)
         try dbq.write { db in
             for id in ["whoop-B", "whoop-C", "oura-X"] {
@@ -366,8 +366,9 @@ final class DeviceRegistryStoreTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(try store.reclaimArchivedTwinHistory(activeId: "whoop-A"), [])
-        for id in ["whoop-B", "whoop-C", "oura-X"] { XCTAssertEqual(try hrCount(dbq, id), 1, id) }
-        XCTAssertEqual(try hrCount(dbq, "whoop-A"), 0)
+        XCTAssertEqual(try store.reclaimArchivedTwinHistory(activeId: "whoop-A"), ["whoop-C"])
+        for id in ["whoop-B", "oura-X"] { XCTAssertEqual(try hrCount(dbq, id), 1, id) }
+        XCTAssertEqual(try hrCount(dbq, "whoop-C"), 0)
+        XCTAssertEqual(try hrCount(dbq, "whoop-A"), 1)
     }
 }

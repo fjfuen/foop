@@ -10,9 +10,10 @@ import XCTest
 /// written by both paths under one id, contamination there cannot be separated after the fact.
 final class SourceIdentityTests: XCTestCase {
 
-    private func row(_ id: String, _ brand: String, _ peripheralId: String?) -> PairedDevice {
+    private func row(_ id: String, _ brand: String, _ peripheralId: String?,
+                     status: DeviceStatus = .paired) -> PairedDevice {
         PairedDevice(id: id, brand: brand, model: "m", peripheralId: peripheralId,
-                     sourceKind: .liveBLE, capabilities: [.hr], status: .paired,
+                     sourceKind: .liveBLE, capabilities: [.hr], status: status,
                      addedAt: 0, lastSeenAt: 0)
     }
 
@@ -74,5 +75,23 @@ final class SourceIdentityTests: XCTestCase {
         let legacy = row("my-whoop", "", "AA:BB:CC:DD:EE:03")
         XCTAssertEqual(SourceIdentity.resolve(address: "AA:BB:CC:DD:EE:03",
                                               rows: [legacy], currentId: "oura-abc"), "my-whoop")
+    }
+
+    /// A removed-then-re-added strap leaves its archived row holding the same peripheral as the new active
+    /// row. The archived row must not capture the link, whichever order the registry lists them in.
+    func testArchivedRowSharingThePeripheralNeverCapturesTheLink() {
+        let archived = row("my-whoop", "WHOOP", "A7AB-UUID", status: .archived)
+        let active = row("whoop-4C0", "WHOOP", "A7AB-UUID", status: .active)
+        XCTAssertNil(SourceIdentity.resolve(address: "a7ab-uuid", rows: [archived, active],
+                                            currentId: "whoop-4C0"))
+        XCTAssertEqual(SourceIdentity.resolve(address: "A7AB-UUID", rows: [archived, active],
+                                              currentId: "my-whoop"), "whoop-4C0")
+    }
+
+    /// With no live row on that peripheral, the archived row still resolves exactly as before.
+    func testArchivedRowAloneStillResolves() {
+        let archived = row("whoop-old", "WHOOP", "AA:BB:CC:DD:EE:09", status: .archived)
+        XCTAssertEqual(SourceIdentity.resolve(address: "AA:BB:CC:DD:EE:09", rows: [ring, archived],
+                                              currentId: "oura-abc"), "whoop-old")
     }
 }

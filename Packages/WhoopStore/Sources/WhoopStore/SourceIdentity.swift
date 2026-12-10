@@ -31,10 +31,17 @@ public enum SourceIdentity {
         guard let address, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
-        guard let row = rows.first(where: {
+        let matches = rows.filter {
             guard let pid = $0.peripheralId else { return false }
             return pid.caseInsensitiveCompare(address) == .orderedSame
-        }) else { return nil }
+        }
+        // An ARCHIVED row never outranks a live one carrying the same peripheral. Removing a strap archives
+        // its row but keeps its `peripheralId`, so re-adding the same strap leaves two rows with one address.
+        // `first` then picked whichever row the registry listed first (the archived one), and every
+        // reconnect filed the night's samples under a device nothing reads, while the active row stayed
+        // empty and sleep detection found no night. A live row that is already current keeps the id.
+        if matches.contains(where: { $0.id == currentId && $0.status != .archived }) { return nil }
+        guard let row = matches.first(where: { $0.status != .archived }) ?? matches.first else { return nil }
         guard isWhoop(row), row.id != currentId else { return nil }
         return row.id
     }

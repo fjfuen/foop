@@ -311,4 +311,63 @@ final class DeviceRegistryStoreTests: XCTestCase {
         XCTAssertFalse(try store.adoptSerialIdentity(from: "oura-X", to: "oura-X"))       // same id
         XCTAssertFalse(try store.adoptSerialIdentity(from: "oura-absent", to: "oura-Y"))  // no active row
     }
+
+    // MARK: archived-twin reclaim
+
+    private func addWhoop(_ store: DeviceRegistryStore, _ id: String, peripheralId: String?,
+                          status: DeviceStatus) throws {
+        try store.add(PairedDevice(id: id, brand: "WHOOP", model: "4.0", peripheralId: peripheralId,
+                                   sourceKind: .liveBLE, capabilities: [.hr, .sleep], status: status,
+                                   addedAt: 100, lastSeenAt: 100))
+    }
+
+    /// The reported field state: the legacy row was removed (archived) with its peripheral kept, the same
+    /// strap was re-added as a serial-id row, and nights were filed under the archived row. They must all
+    /// land on the active row, the computed sibling included, and the twin must stop matching.
+    func testReclaimMovesArchivedTwinHistoryOntoTheActiveStrap() throws {
+        let dbq = try makeDB(); let store = DeviceRegistryStore(dbQueue: dbq)
+        try dbq.write { try $0.execute(sql: "UPDATE pairedDevice SET peripheralId = 'a7ab-uuid' WHERE id = 'my-whoop'") }
+        try store.archive("my-whoop")
+        try addWhoop(store, "whoop-4C0", peripheralId: "A7AB-UUID", status: .paired)
+        try store.setActive("whoop-4C0")
+        try dbq.write { db in
+            try db.execute(sql: "INSERT INTO hrSample (deviceId, ts, bpm) VALUES ('my-whoop', 10, 55)")
+            try db.execute(sql: "INSERT INTO hrSample (deviceId, ts, bpm) VALUES ('my-whoop', 20, 56)")
+            try db.execute(sql: "INSERT INTO hrSample (deviceId, ts, bpm) VALUES ('whoop-4C0', 20, 60)")
+            try db.execute(sql: "INSERT INTO hrSample (deviceId, ts, bpm) VALUES ('my-whoop-noop', 30, 57)")
+        }
+
+        XCTAssertEqual(try store.reclaimArchivedTwinHistory(activeId: "whoop-4C0"), ["my-whoop"])
+
+        XCTAssertEqual(try hrCount(dbq, "whoop-4C0"), 2, "ts 10 moved; the ts 20 clash keeps the active row")
+        XCTAssertEqual(try hrCount(dbq, "my-whoop"), 0)
+        XCTAssertEqual(try hrCount(dbq, "whoop-4C0-noop"), 1)
+        XCTAssertEqual(try hrCount(dbq, "my-whoop-noop"), 0)
+        let bpm = try dbq.read { try Int.fetchOne($0, sql: "SELECT bpm FROM hrSample WHERE deviceId = 'whoop-4C0' AND ts = 20") }
+        XCTAssertEqual(bpm, 60)
+        let twin = try XCTUnwrap(store.all().first { $0.id == "my-whoop" })
+        XCTAssertNil(twin.peripheralId, "the twin must never match a connection again")
+        XCTAssertEqual(twin.status, .archived)
+        XCTAssertEqual(try store.reclaimArchivedTwinHistory(activeId: "whoop-4C0"), [], "idempotent")
+    }
+
+    /// A different strap's archived history, a live paired strap on the same peripheral, and a non-WHOOP
+    /// archived row are all left alone.
+    func testReclaimTouchesOnlyArchivedWhoopTwinsOfTheSamePeripheral() throws {
+        let dbq = try makeDB(); let store = DeviceRegistryStore(dbQueue: dbq)
+        try addWhoop(store, "whoop-A", peripheralId: "PID-A", status: .paired)
+        try store.setActive("whoop-A")
+        try addWhoop(store, "whoop-B", peripheralId: "PID-B", status: .archived)
+        try addWhoop(store, "whoop-C", peripheralId: "PID-A", status: .paired)
+        try addOura(store, "oura-X", peripheralId: "PID-A", status: .archived, addedAt: 100)
+        try dbq.write { db in
+            for id in ["whoop-B", "whoop-C", "oura-X"] {
+                try db.execute(sql: "INSERT INTO hrSample (deviceId, ts, bpm) VALUES (?, 10, 55)", arguments: [id])
+            }
+        }
+
+        XCTAssertEqual(try store.reclaimArchivedTwinHistory(activeId: "whoop-A"), [])
+        for id in ["whoop-B", "whoop-C", "oura-X"] { XCTAssertEqual(try hrCount(dbq, id), 1, id) }
+        XCTAssertEqual(try hrCount(dbq, "whoop-A"), 0)
+    }
 }

@@ -16,6 +16,8 @@ import com.noop.data.PairedDeviceRow
  */
 object SourceIdentity {
 
+    private const val ARCHIVED = "archived"
+
     /**
      * The device id this connection's samples should be stored under, or null to leave the current id alone.
      *
@@ -32,8 +34,12 @@ object SourceIdentity {
      */
     fun resolve(address: String?, rows: List<PairedDeviceRow>, currentId: String): String? {
         if (address.isNullOrBlank()) return null
-        val row = rows.firstOrNull { it.peripheralId?.equals(address, ignoreCase = true) == true }
-            ?: return null
+        val matches = rows.filter { it.peripheralId?.equals(address, ignoreCase = true) == true }
+        // An ARCHIVED row never outranks a live one carrying the same peripheral: removing a strap archives
+        // its row but keeps its peripheralId, so a re-added strap has two rows with one address and the
+        // archived one must not capture the link. Swift twin: `WhoopStore.SourceIdentity.resolve`.
+        if (matches.any { it.id == currentId && it.status != ARCHIVED }) return null
+        val row = matches.firstOrNull { it.status != ARCHIVED } ?: matches.firstOrNull() ?: return null
         if (!isWhoop(row) || row.id == currentId) return null
         return row.id
     }

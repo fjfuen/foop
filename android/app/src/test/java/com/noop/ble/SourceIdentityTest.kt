@@ -16,10 +16,11 @@ import org.junit.Test
  */
 class SourceIdentityTest {
 
-    private fun row(id: String, brand: String, peripheralId: String?) = PairedDeviceRow(
-        id = id, brand = brand, model = "m", nickname = null, peripheralId = peripheralId,
-        sourceKind = "liveBLE", capabilities = "hr", status = "paired", addedAt = 0L, lastSeenAt = 0L,
-    )
+    private fun row(id: String, brand: String, peripheralId: String?, status: String = "paired") =
+        PairedDeviceRow(
+            id = id, brand = brand, model = "m", nickname = null, peripheralId = peripheralId,
+            sourceKind = "liveBLE", capabilities = "hr", status = status, addedAt = 0L, lastSeenAt = 0L,
+        )
 
     private val ring = row("oura-abc", "Oura", "AA:BB:CC:DD:EE:01")
     private val strap = row("whoop-123", "WHOOP", "AA:BB:CC:DD:EE:02")
@@ -89,5 +90,26 @@ class SourceIdentityTest {
         val legacy = row(WhoopBleClient.DEFAULT_DEVICE_ID, "", "AA:BB:CC:DD:EE:03")
         assertEquals(WhoopBleClient.DEFAULT_DEVICE_ID,
             SourceIdentity.resolve("AA:BB:CC:DD:EE:03", listOf(legacy), currentId = "oura-abc"))
+    }
+
+    /**
+     * A removed-then-re-added strap leaves its archived row holding the same peripheral as the new active
+     * row. The archived row must not capture the link, whichever order the registry lists them in.
+     */
+    @Test
+    fun `an archived row sharing the peripheral never captures the link`() {
+        val archived = row("my-whoop", "WHOOP", "A7AB-UUID", status = "archived")
+        val active = row("whoop-4C0", "WHOOP", "A7AB-UUID", status = "active")
+        assertNull(SourceIdentity.resolve("a7ab-uuid", listOf(archived, active), currentId = "whoop-4C0"))
+        assertEquals("whoop-4C0",
+            SourceIdentity.resolve("A7AB-UUID", listOf(archived, active), currentId = "my-whoop"))
+    }
+
+    /** With no live row on that peripheral, the archived row still resolves exactly as before. */
+    @Test
+    fun `an archived row alone still resolves`() {
+        val archived = row("whoop-old", "WHOOP", "AA:BB:CC:DD:EE:09", status = "archived")
+        assertEquals("whoop-old",
+            SourceIdentity.resolve("AA:BB:CC:DD:EE:09", listOf(ring, archived), currentId = "oura-abc"))
     }
 }

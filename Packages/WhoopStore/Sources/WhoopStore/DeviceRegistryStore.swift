@@ -117,7 +117,8 @@ public struct DeviceRegistryStore: Sendable {
     /// connected CBPeripheral back to its `PairedDevice` so multiple straps stay distinct.
     public func device(forPeripheralId peripheralId: String) throws -> PairedDevice? {
         try dbQueue.read { db in
-            try Row.fetchOne(db, sql: "SELECT * FROM pairedDevice WHERE peripheralId = ? LIMIT 1",
+            // A live row outranks an archived one holding the same peripheral (a removed-then-re-added strap).
+            try Row.fetchOne(db, sql: "SELECT * FROM pairedDevice WHERE peripheralId = ? ORDER BY (status = 'archived') LIMIT 1",
                              arguments: [peripheralId]).map(Self.decode)
         }
     }
@@ -246,6 +247,51 @@ public struct DeviceRegistryStore: Sendable {
             try db.execute(sql: "DELETE FROM pairedDevice WHERE id = ?", arguments: [activeId])
             try db.execute(sql: "DELETE FROM device WHERE id = ?", arguments: [activeId])
             return true
+        }
+    }
+
+    /// Reclaim history a WHOOP strap wrote under its own ARCHIVED registry row.
+    ///
+    /// Removing a strap archives its row but keeps the row's `peripheralId`; adding the same strap back
+    /// creates a second, active row for the same peripheral. Until `SourceIdentity.resolve` learned to
+    /// skip archived rows, every reconnect attributed the link to whichever matching row the registry
+    /// listed first, which was the archived one, so nights were stored where nothing reads them and sleep
+    /// detection on the active row found no night at all.
+    ///
+    /// This moves every row of each archived WHOOP twin (both id shapes, `<id>` and `<id>-noop`) onto the
+    /// active WHOOP, the same `UPDATE OR IGNORE` merge `adoptSerialIdentity` uses (the active row wins a
+    /// primary-key clash; the clashing duplicate is dropped). The twin's `peripheralId` is then cleared so
+    /// it can never match a connection again. The archived row itself is kept (now empty), so the Devices
+    /// screen still shows it until the user removes it.
+    ///
+    /// Scoped narrowly: only rows that are archived, are WHOOPs, and carry the active WHOOP's exact
+    /// peripheral (case-insensitive) qualify. One transaction; idempotent (a second call finds no twin).
+    /// Returns the ids that were reclaimed.
+    @discardableResult
+    public func reclaimArchivedTwinHistory(activeId: String) throws -> [String] {
+        try dbQueue.write { db in
+            guard let active = try Row.fetchOne(db, sql: "SELECT * FROM pairedDevice WHERE id = ?",
+                                                arguments: [activeId]).map(Self.decode),
+                  SourceIdentity.isWhoop(active),
+                  let pid = active.peripheralId,
+                  !pid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return [] }
+            let twins = try Row.fetchAll(db, sql: "SELECT * FROM pairedDevice WHERE id != ? AND status = 'archived'",
+                                         arguments: [activeId]).map(Self.decode)
+                .filter { twin in
+                    guard SourceIdentity.isWhoop(twin), let tp = twin.peripheralId else { return false }
+                    return tp.caseInsensitiveCompare(pid) == .orderedSame
+                }
+            for twin in twins {
+                for (from, to) in [(twin.id, activeId), (twin.id + Self.computedSuffix, activeId + Self.computedSuffix)] {
+                    for table in Self.deviceScopedTables {
+                        try db.execute(sql: "UPDATE OR IGNORE \(table) SET deviceId = ? WHERE deviceId = ?", arguments: [to, from])
+                        try db.execute(sql: "DELETE FROM \(table) WHERE deviceId = ?", arguments: [from])
+                    }
+                }
+                try db.execute(sql: "UPDATE pairedDevice SET peripheralId = NULL WHERE id = ?", arguments: [twin.id])
+            }
+            return twins.map(\.id)
         }
     }
 

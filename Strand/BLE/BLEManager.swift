@@ -1469,6 +1469,13 @@ public final class BLEManager: NSObject, ObservableObject {
                 log("Active device \(activeId) is not a WHOOP — leaving sample attribution on \(deviceId) (#1881)")
             } else {
                 self.deviceId = activeId
+                // Reclaim nights a re-added strap filed under its own archived row (see
+                // `DeviceRegistryStore.reclaimArchivedTwinHistory`). Runs before the Collector and
+                // Backfiller exist, so no write races it; a no-op once nothing is stranded.
+                if let reclaimed = try? registry.reclaimArchivedTwinHistory(activeId: activeId),
+                   !reclaimed.isEmpty {
+                    log("Reclaimed history stored under \(reclaimed.count) archived row(s) of this strap onto the active device")
+                }
             }
         }
         // Restore the ECG latch for THIS device now that `deviceId` has settled for the launch. Done

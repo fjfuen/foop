@@ -39,7 +39,8 @@ object SourceIdentity {
         // its row but keeps its peripheralId, so a re-added strap has two rows with one address and the
         // archived one must not capture the link. Swift twin: `WhoopStore.SourceIdentity.resolve`.
         if (matches.any { it.id == currentId && it.status != ARCHIVED }) return null
-        val row = matches.firstOrNull { it.status != ARCHIVED } ?: matches.firstOrNull() ?: return null
+        // A removed row never claims a live link (upstream #2909).
+        val row = matches.firstOrNull { it.status != ARCHIVED } ?: return null
         if (!isWhoop(row) || row.id == currentId) return null
         return row.id
     }

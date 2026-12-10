@@ -105,11 +105,10 @@ class SourceIdentityTest {
             SourceIdentity.resolve("A7AB-UUID", listOf(archived, active), currentId = "my-whoop"))
     }
 
-    /** With no live row on that peripheral, the archived row still resolves exactly as before. */
+    /** A removed device never claims a live link, even when no live row carries that peripheral. */
     @Test
-    fun `an archived row alone still resolves`() {
+    fun `an archived row alone never claims the link`() {
         val archived = row("whoop-old", "WHOOP", "AA:BB:CC:DD:EE:09", status = "archived")
-        assertEquals("whoop-old",
-            SourceIdentity.resolve("AA:BB:CC:DD:EE:09", listOf(ring, archived), currentId = "oura-abc"))
+        assertNull(SourceIdentity.resolve("AA:BB:CC:DD:EE:09", listOf(ring, archived), currentId = "oura-abc"))
     }
 }

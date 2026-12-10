@@ -88,10 +88,10 @@ final class SourceIdentityTests: XCTestCase {
                                               currentId: "my-whoop"), "whoop-4C0")
     }
 
-    /// With no live row on that peripheral, the archived row still resolves exactly as before.
-    func testArchivedRowAloneStillResolves() {
+    /// A removed device never claims a live link, even when no live row carries that peripheral.
+    func testArchivedRowAloneNeverClaimsTheLink() {
         let archived = row("whoop-old", "WHOOP", "AA:BB:CC:DD:EE:09", status: .archived)
-        XCTAssertEqual(SourceIdentity.resolve(address: "AA:BB:CC:DD:EE:09", rows: [ring, archived],
-                                              currentId: "oura-abc"), "whoop-old")
+        XCTAssertNil(SourceIdentity.resolve(address: "AA:BB:CC:DD:EE:09", rows: [ring, archived],
+                                            currentId: "oura-abc"))
     }
 }

@@ -41,7 +41,7 @@ public enum SourceIdentity {
         // reconnect filed the night's samples under a device nothing reads, while the active row stayed
         // empty and sleep detection found no night. A live row that is already current keeps the id.
         if matches.contains(where: { $0.id == currentId && $0.status != .archived }) { return nil }
-        guard let row = matches.first(where: { $0.status != .archived }) ?? matches.first else { return nil }
+        guard let row = matches.first(where: { $0.status != .archived }) else { return nil }
         guard isWhoop(row), row.id != currentId else { return nil }
         return row.id
     }

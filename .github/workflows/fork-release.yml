@@ -30,6 +30,10 @@ on:
         type: choice
         options: [macos-15, macos-26]
         default: macos-15
+      build_macos:
+        description: "Also build the macOS app (uses a second Mac runner)"
+        type: boolean
+        default: false
 
 # Workflow-level default is read-only; each job below that actually pushes a commit or
 # publishes/uploads a release grants itself `contents: write` explicitly (issue #657 — every job
@@ -200,6 +204,7 @@ jobs:
 
   macos:
     needs: bump
+    if: ${{ github.event.inputs.build_macos == 'true' }}
     runs-on: macos-15
     timeout-minutes: 40
     # Uploads the built .app zip to the release created by the `bump` job.

@@ -35,7 +35,7 @@ public enum SourceIdentity {
             guard let pid = $0.peripheralId else { return false }
             return pid.caseInsensitiveCompare(address) == .orderedSame
         }
-        // An ARCHIVED row never outranks a live one carrying the same peripheral. Removing a strap archives
+        // An ARCHIVED (removed) row never claims a live link (upstream #2909). Removing a strap archives
         // its row but keeps its `peripheralId`, so re-adding the same strap leaves two rows with one address.
         // `first` then picked whichever row the registry listed first (the archived one), and every
         // reconnect filed the night's samples under a device nothing reads, while the active row stayed

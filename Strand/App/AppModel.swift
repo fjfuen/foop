@@ -742,6 +742,8 @@ final class AppModel: ObservableObject {
         // exist. The bridge coalesces a call that lands during an in-flight write-back.
         await healthWriteBack?()
         #endif
+        // Experimental self-hosted push: this pass is what produces last night's scores, so export them.
+        await pushToSelfHostedReceiver()
     }
 
     private func refreshAfterCompletedBackfill() async {
@@ -782,6 +784,18 @@ final class AppModel: ObservableObject {
         // Set by StrandiOSApp; nil on macOS and in tests, where there is no bridge.
         await healthWriteBack?()
         #endif
+        await pushToSelfHostedReceiver()
+    }
+
+    /// Experimental, default-off self-hosted push (docs/PUSH_PROTOCOL.md, #1314): export the scores, sleep
+    /// sessions and workouts that changed in the last 14 days to the user's own endpoint. Never blocks or
+    /// fails the sync; a failure is logged and retried after the next one.
+    func pushToSelfHostedReceiver() async {
+        guard SelfHostedPushSettings.enabled else { return }
+        let store = await repo.storeHandle()
+        await SelfHostedPush.shared.runIfEnabled(store: store, log: { [live] line in
+            await MainActor.run { live.append(log: line) }
+        })
     }
 
     /// Fold a fresh reading into the smoothing window and republish a stable bpm.

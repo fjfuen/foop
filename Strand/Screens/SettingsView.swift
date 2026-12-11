@@ -1871,12 +1871,43 @@ struct SettingsView: View {
     @ViewBuilder private var experimentalCard: some View {
         liquidTodayCard
         liveSessionsCard
+        selfHostedPushCard
         // WHOOP 5/MG protocol research now lives in Test Centre. Everyday Settings no longer carries
         // a second copy; the persisted keys and reversible disable actions remain unchanged there.
         if showFiveMGControls || model.repo.activeDeviceIsOura { spo2CandidateCard }
         if model.repo.activeDeviceIsOura { ouraAllDayLiveHRCard }   // item 27
         sleepStagingCard
         rawSensorDiagnosticsCard
+    }
+
+    /// Experimental self-hosted push (docs/PUSH_PROTOCOL.md): one-way export of scores, sleep and
+    /// workouts to the user's own endpoint, e.g. the Home Assistant integration. Default off.
+    @AppStorage(SelfHostedPushSettings.enabledKey) private var selfHostedPushEnabled = false
+    private var selfHostedPushCard: some View {
+        SettingsSection(
+            icon: "house.fill",
+            title: "Experimental · Self-hosted push",
+            blurb: "Send your daily scores, sleep sessions and workouts to a server you own, such as Home Assistant. One way only; off by default."
+        ) {
+            NavigationLink {
+                SelfHostedPushView()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.up.forward.app")
+                        .accessibilityHidden(true)
+                    Text(selfHostedPushEnabled ? "Self-hosted push: on" : "Set up self-hosted push…")
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(StrandFont.caption)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .accessibilityHidden(true)
+                }
+                .font(StrandFont.subhead)
+                .foregroundStyle(StrandPalette.accent)
+            }
+            .buttonStyle(LiquidPressStyle())
+            .accessibilityLabel("Open self-hosted push settings")
+        }
     }
 
     /// Opt-in liquid Today redesign (default ON in this build). Off falls back to the

@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: macos-15-intel  # fork: arm64 macOS runners are rarely acquired
     strategy:
       fail-fast: false
       matrix:
@@ -79,7 +79,7 @@ jobs:
   # label-for-label. Without this job the port drifts the first time someone edits a coefficient, and the
   # tool keeps printing confident numbers about a recipe that no longer exists. The check needs no dataset.
   tools:
-    runs-on: macos-15
+    runs-on: macos-15-intel  # fork: arm64 macOS runners are rarely acquired
     strategy:
       fail-fast: false
       matrix:

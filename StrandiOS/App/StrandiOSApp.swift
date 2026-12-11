@@ -362,6 +362,8 @@ struct StrandiOSApp: App {
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
                 CoachBriefScheduler.activateIfEnabled { await model.coach.generateBrief() }
+                // Opt-in Home Assistant alarm sync: pick up an alarm edited there while NOOP was closed.
+                model.scheduleAlarmSync(after: 0.5)
                 model.drainPendingIntents(router: router)
                 // iOS starts a Lift Log banner only for an app on screen, so a banner lost while NOOP was in
                 // the background comes back now, whether or not the strap is sending anything.

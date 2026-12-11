@@ -245,6 +245,12 @@ final class AppModel: ObservableObject {
     private var readSpineCancellable: AnyCancellable?
     /// Daily re-arm timer for the single-instant firmware smart alarm (see scheduleDailySmartAlarmRearm).
     private var smartAlarmRearmTimer: Timer?
+    /// Home Assistant alarm sync (opt-in): the pending coalesced check-in, a re-run requested while one
+    /// was in flight, the 5-minute poll, and the last failure logged (so a down server logs once).
+    private var alarmSyncTask: Task<Void, Never>?
+    private var alarmSyncRequested = false
+    private var alarmSyncTimer: Timer?
+    private var lastAlarmSyncError: String?
 
     init() {
         let live = LiveState()
@@ -394,6 +400,7 @@ final class AppModel: ObservableObject {
         // fire once and never re-arm , silent from day two. Re-arm daily so an always-on session keeps
         // waking the user.
         scheduleDailySmartAlarmRearm()
+        startAlarmSyncTimer()
         // Re-apply "Continuous HRV capture" on every (re)bond: if on, the strap should hold the dense
         // realtime stream armed even with no Live screen open, so it banks beat-to-beat R-R 24/7 for
         // better overnight HRV/recovery/sleep. The BLE reconciler arms it on the off→on edge; pushing it
@@ -796,6 +803,74 @@ final class AppModel: ObservableObject {
         await SelfHostedPush.shared.runIfEnabled(store: store, log: { [live] line in
             await MainActor.run { live.append(log: line) }
         })
+        scheduleAlarmSync()
+    }
+
+    // MARK: - Home Assistant alarm sync
+
+    /// Check in with the receiver's alarm endpoint soon. Bursts of triggers (a settings drag, a remote
+    /// change re-arming the strap) collapse into one check-in; a trigger during a check-in runs one more
+    /// afterwards, which is how a remote change applied here gets confirmed back.
+    func scheduleAlarmSync(after delay: Double = 2) {
+        guard SelfHostedPushSettings.enabled, SelfHostedAlarmSettings.enabled else { return }
+        if alarmSyncTask != nil { alarmSyncRequested = true; return }
+        alarmSyncTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(delay, 0) * 1_000_000_000))
+            await self?.syncAlarmWithReceiver()
+            guard let self else { return }
+            self.alarmSyncTask = nil
+            if self.alarmSyncRequested {
+                self.alarmSyncRequested = false
+                self.scheduleAlarmSync()
+            }
+        }
+    }
+
+    /// Poll every 5 minutes. The app keeps running in the background while the strap is connected
+    /// (bluetooth-central), so a change made in Home Assistant reaches the strap within minutes.
+    private func startAlarmSyncTimer() {
+        alarmSyncTimer?.invalidate()
+        let timer = Timer(timeInterval: 5 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.scheduleAlarmSync(after: 0) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        alarmSyncTimer = timer
+    }
+
+    private func syncAlarmWithReceiver() async {
+        guard SelfHostedPushSettings.enabled, SelfHostedAlarmSettings.enabled else { return }
+        let local = SelfHostedAlarm(enabled: behavior.smartAlarmEnabled, minutes: behavior.smartAlarmMinutes,
+                                    weekdays: behavior.smartAlarmWeekdays)
+        let last = SelfHostedAlarmSettings.lastSynced
+        let overrides = WindDownNudge.perDayWakeOverrides
+        let nextFire = local.enabled
+            ? Self.nextSmartAlarmDate(minutes: local.minutes, weekdays: behavior.smartAlarmWeekdays,
+                                      overrides: overrides).map { Int($0.timeIntervalSince1970) }
+            : nil
+        let result = await SelfHostedPush.shared.syncAlarm(
+            local: local, baseRevision: SelfHostedAlarmSettings.revision,
+            localChanged: last == nil || last != local, nextFireTs: nextFire, overrides: overrides)
+        switch result {
+        case .failure(let error):
+            if lastAlarmSyncError != error.message {
+                lastAlarmSyncError = error.message
+                live.append(log: "Alarm sync with Home Assistant failed: \(error.message)")
+            }
+        case .success(let (revision, remote)):
+            lastAlarmSyncError = nil
+            SelfHostedAlarmSettings.record(revision: revision, alarm: remote)
+            guard remote != local else { return }
+            behavior.smartAlarmEnabled = remote.enabled
+            behavior.smartAlarmMinutes = remote.minutes
+            behavior.smartAlarmWeekdays = Set(remote.weekdays)
+            let time = String(format: "%02d:%02d", remote.minutes / 60, remote.minutes % 60)
+            let days = remote.weekdays.isEmpty ? "every day" : "on \(remote.weekdays.count) day(s)"
+            live.append(log: remote.enabled ? "Alarm: Home Assistant set it to \(time) \(days)"
+                                            : "Alarm: Home Assistant turned it off")
+            // Arms or disarms the strap, then (via its deferred scheduleAlarmSync) confirms the new
+            // revision and reports the next fire time.
+            applySmartAlarm()
+        }
     }
 
     /// Fold a fresh reading into the smoothing window and republish a stable bpm.
@@ -1708,6 +1783,8 @@ final class AppModel: ObservableObject {
     }
 
     func applySmartAlarm() {
+        // Tell Home Assistant what is now armed (or pick up its change), when that sync is turned on.
+        defer { scheduleAlarmSync() }
         let overrides = WindDownNudge.perDayWakeOverrides
         guard behavior.smartAlarmEnabled else {
             ble.disableStrapAlarm()

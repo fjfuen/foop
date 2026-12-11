@@ -8,6 +8,7 @@ struct SelfHostedPushView: View {
     @EnvironmentObject var model: AppModel
     @AppStorage(SelfHostedPushSettings.enabledKey) private var enabled = false
     @AppStorage(SelfHostedPushSettings.endpointKey) private var endpoint = ""
+    @AppStorage(SelfHostedAlarmSettings.enabledKey) private var alarmSync = false
     @State private var token = ""
     @State private var hasToken = SelfHostedPushTokenStore.hasToken
     @State private var busy = false
@@ -23,6 +24,7 @@ struct SelfHostedPushView: View {
                 switchCard
                 endpointCard
                 actionsCard
+                alarmCard
             }
         }
         .onAppear {
@@ -40,7 +42,7 @@ struct SelfHostedPushView: View {
                 }
                 .toggleStyle(.switch)
                 .tint(StrandPalette.accent)
-                Text("Experimental and off by default. NOOP sends the last 14 days of daily scores, sleep sessions and workouts, only what changed, one way to your endpoint. Nothing is read back, and raw heart-rate samples are not sent.")
+                Text("Experimental and off by default. NOOP sends the last 14 days of daily scores, sleep sessions and workouts, only what changed, one way to your endpoint. Nothing is read back (except the alarm, if you allow it below), and raw heart-rate samples are not sent.")
                     .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -107,6 +109,27 @@ struct SelfHostedPushView: View {
                     pushNow()
                 }
                 .disabled(busy || !enabled || endpointProblem != nil || !hasToken)
+            }
+        }
+    }
+
+    private var alarmCard: some View {
+        StrandCard(padding: 20, tint: alarmSync ? StrandPalette.accent : nil) {
+            VStack(alignment: .leading, spacing: NoopMetrics.rowSpacing) {
+                Toggle(isOn: $alarmSync) {
+                    Text("Let Home Assistant change the alarm")
+                        .font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary)
+                }
+                .toggleStyle(.switch)
+                .tint(StrandPalette.accent)
+                .disabled(!enabled)
+                .onChangeCompat(of: alarmSync) { on in
+                    SelfHostedAlarmSettings.reset()
+                    if on { model.scheduleAlarmSync(after: 0) }
+                }
+                Text("Off by default. NOOP shares the strap alarm's on/off, time and days with your receiver and applies changes made there, checking in every few minutes while the strap is connected and whenever you open NOOP. If both sides change it before a check-in, the receiver's change wins. Days with their own wake time keep it.")
+                    .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

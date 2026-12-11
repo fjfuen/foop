@@ -368,3 +368,102 @@ struct PushProgressFile: Codable {
         try? FileManager.default.removeItem(at: url)
     }
 }
+
+// MARK: - Strap alarm sync (fork extension; opt-in, separate from the one-way protocol above)
+
+/// Settings and bookkeeping for letting the receiver edit the strap alarm. Off by default and only
+/// meaningful while self-hosted push is configured. The receiver keeps one revisioned alarm per phone;
+/// the phone remembers the revision and alarm it last agreed on, so it can tell a local edit from a
+/// remote one.
+enum SelfHostedAlarmSettings {
+    static let enabledKey = "noop.selfHostedPush.alarmSync"
+    static let revisionKey = "noop.selfHostedPush.alarmRevision"
+    static let lastSyncedKey = "noop.selfHostedPush.alarmLastSynced"
+
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+
+    static var revision: Int { UserDefaults.standard.integer(forKey: revisionKey) }
+
+    static var lastSynced: SelfHostedAlarm? {
+        guard let data = UserDefaults.standard.data(forKey: lastSyncedKey) else { return nil }
+        return try? JSONDecoder().decode(SelfHostedAlarm.self, from: data)
+    }
+
+    static func record(revision: Int, alarm: SelfHostedAlarm) {
+        UserDefaults.standard.set(revision, forKey: revisionKey)
+        UserDefaults.standard.set(try? JSONEncoder().encode(alarm), forKey: lastSyncedKey)
+    }
+
+    /// Forget the agreed state, so the next check-in starts over (the receiver's copy wins if it has one).
+    static func reset() {
+        UserDefaults.standard.removeObject(forKey: revisionKey)
+        UserDefaults.standard.removeObject(forKey: lastSyncedKey)
+    }
+}
+
+/// The alarm as both sides exchange it. Weekdays are Calendar numbers (1 = Sunday); empty = every day,
+/// and a full week is normalised to empty so the two spellings compare equal.
+struct SelfHostedAlarm: Codable, Equatable {
+    var enabled: Bool
+    var minutes: Int
+    var weekdays: [Int]
+
+    init(enabled: Bool, minutes: Int, weekdays: Set<Int>) {
+        let valid = weekdays.filter { (1...7).contains($0) }
+        self.enabled = enabled
+        self.minutes = minutes
+        self.weekdays = valid.count == 7 ? [] : valid.sorted()
+    }
+
+    var isValid: Bool {
+        (0..<24 * 60).contains(minutes) && weekdays.allSatisfy { (1...7).contains($0) }
+    }
+}
+
+extension SelfHostedPush {
+    /// One alarm check-in: send what the phone runs, get back what it should run and the revision.
+    func syncAlarm(local: SelfHostedAlarm, baseRevision: Int, localChanged: Bool, nextFireTs: Int?,
+                   overrides: [Int: Int]) async -> Result<(Int, SelfHostedAlarm), SelfHostedPushError> {
+        do {
+            let (base, token) = try configuredEndpoint()
+            let url = base.appendingPathComponent("alarm")
+            var body: [String: Any] = [
+                "sourceId": SelfHostedPushSettings.sourceId,
+                "baseRevision": baseRevision,
+                "localChanged": localChanged,
+                "alarm": ["enabled": local.enabled, "minutes": local.minutes, "weekdays": local.weekdays],
+                "overrides": Dictionary(uniqueKeysWithValues: overrides
+                    .filter { (1...7).contains($0.key) && (0..<24 * 60).contains($0.value) }
+                    .map { (String($0.key), $0.value) }),
+            ]
+            body["nextFireTs"] = nextFireTs ?? NSNull()
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, response) = try await send(request)
+            guard response.statusCode == 200 else {
+                throw SelfHostedPushError.http(response.statusCode, Self.errorCode(data) ?? Self.describe(response.statusCode))
+            }
+            guard data.count <= 4096,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let revision = obj["revision"] as? Int, revision >= 1,
+                  let alarmObj = obj["alarm"] as? [String: Any],
+                  let enabled = alarmObj["enabled"] as? Bool,
+                  let minutes = alarmObj["minutes"] as? Int,
+                  let weekdays = alarmObj["weekdays"] as? [Int]
+            else { throw SelfHostedPushError.protocolViolation("alarm reply is not valid") }
+            let remote = SelfHostedAlarm(enabled: enabled, minutes: minutes, weekdays: Set(weekdays))
+            guard remote.isValid, weekdays.count == Set(weekdays).count else {
+                throw SelfHostedPushError.protocolViolation("alarm reply is not valid")
+            }
+            return .success((revision, remote))
+        } catch let e as SelfHostedPushError {
+            return .failure(e)
+        } catch {
+            return .failure(.transport(error.localizedDescription))
+        }
+    }
+}
